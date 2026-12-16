@@ -1,0 +1,64 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─────────────────────────────────────────────────────────────
+// Genormaliseerd model (3NF):
+//   Role  1 ──── n  User         (elke gebruiker heeft precies 1 rol)
+//   FailedLogin                  (losse logtabel voor rate limiting)
+// Rollen staan in een eigen tabel i.p.v. een enum op User, zodat je
+// zonder migratie van de kolomtypes nieuwe rollen kunt toevoegen.
+// ─────────────────────────────────────────────────────────────
+
+model Role {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique // vaste sleutel die de code gebruikt: "ADMIN", "USER", ... (niet aanpasbaar)
+  label       String? // weergavenaam, vrij aanpasbaar in de backend
+  description String?
+  isSystem    Boolean  @default(false) // systeemrollen (ADMIN, USER) kunnen niet verwijderd worden
+  createdAt   DateTime @default(now())
+
+  users User[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique // altijd lowercase opgeslagen
+  passwordHash String
+  roleId       Int
+  // Sessies die vóór dit moment zijn aangemaakt zijn ongeldig (gezet bij wachtwoord wijzigen)
+  passwordChangedAt DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Restrict: een rol die nog gebruikers heeft kan niet per ongeluk verwijderd worden
+  role Role @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@index([roleId])
+}
+
+// Alleen MISLUKTE inlogpogingen. Wordt gebruikt om brute-force te blokkeren.
+model FailedLogin {
+  id        String   @id @default(cuid())
+  email     String
+  ip        String
+  createdAt DateTime @default(now())
+
+  @@index([email, createdAt])
+  @@index([ip, createdAt])
+}
+
+// Elke registratiepoging per IP (rate limiting van /register)
+model RegisterAttempt {
+  id        String   @id @default(cuid())
+  ip        String
+  createdAt DateTime @default(now())
+
+  @@index([ip, createdAt])
+}
